@@ -1,0 +1,98 @@
+# Release workflow — fires on v*.*.* tags.
+#
+# v1 scope (deliberately simplified vs c-ipfs' release.yml):
+#   - verify tag == Cargo.toml version
+#   - native cargo build --release on three runners (no cross-compile)
+#   - tarball: binary + README.md + LICENSE, plus .sha256 sidecar
+#   - GitHub release upload (create if missing, --clobber)
+#
+# Follow-ups NOT in v1 (see c-ipfs .github/workflows/release.yml for the
+# full recipes): macOS Developer ID signing + notarization (.pkg/.dmg),
+# cosign keyless signatures, musl/alpine legs, crates.io publish.
+
+name: Release
+
+permissions:
+  contents: write
+
+on:
+  push:
+    tags:
+      - "v[0-9]+.[0-9]+.[0-9]+"
+
+env:
+  BIN: gnostr-mcp-agent
+
+jobs:
+  verify:
+    name: Verify tag matches Cargo.toml version
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+      - name: Compare tag to manifest version
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          ver="$(awk '/^\[package\]/{p=1} p && /^version =/{gsub(/[",]/,"",$3); print $3; exit}' Cargo.toml)"
+          echo "tag=$GITHUB_REF_NAME manifest=$ver"
+          if [ "$tag" != "$ver" ]; then
+            echo "::error ::tag $GITHUB_REF_NAME does not match Cargo.toml version $ver"
+            exit 1
+          fi
+
+  build:
+    name: Build ${{ matrix.os }}/${{ matrix.arch }}
+    needs: verify
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: macos-latest,     os: darwin, arch: arm64 }
+          - { runner: macos-15-intel,   os: darwin, arch: amd64 }
+          - { runner: ubuntu-latest,    os: linux,  arch: amd64 }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+
+      # Runner images ship rustup; pin nothing but stay on stable.
+      - name: Toolchain
+        run: rustup default stable
+
+      # cipfs-sys' build.rs downloads the pinned libipfs_<ver>_<os>_<arch>
+      # release archive (curl+shasum+tar) — all present on these runners.
+      # ubuntu-latest image provides cc, zlib1g-dev and libcurl4-openssl-dev.
+      - name: Build release binary
+        run: cargo build --release
+
+      - name: Stage and pack tarball + sha256
+        run: |
+          ver="${GITHUB_REF_NAME#v}"
+          asset="${{ env.BIN }}_${ver}_${{ matrix.os }}_${{ matrix.arch }}"
+          mkdir -p "dist/$asset"
+          cp "target/release/${{ env.BIN }}" "dist/$asset/"
+          cp README.md LICENSE "dist/$asset/"
+          tar -C dist -czf "dist/$asset.tar.gz" "$asset"
+          if command -v sha256sum >/dev/null 2>&1; then
+            (cd dist && sha256sum "$asset.tar.gz" > "$asset.tar.gz.sha256")
+          else
+            (cd dist && shasum -a 256 "$asset.tar.gz" > "$asset.tar.gz.sha256")
+          fi
+          cat "dist/$asset.tar.gz.sha256"
+
+      - name: Create release if missing
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            echo "release $GITHUB_REF_NAME exists"
+          else
+            gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --generate-notes --verify-tag
+          fi
+
+      - name: Upload assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ver="${GITHUB_REF_NAME#v}"
+          asset="${{ env.BIN }}_${ver}_${{ matrix.os }}_${{ matrix.arch }}"
+          gh release upload "$GITHUB_REF_NAME" \
+            "dist/$asset.tar.gz" "dist/$asset.tar.gz.sha256" --clobber
