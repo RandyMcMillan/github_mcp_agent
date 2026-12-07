@@ -2,14 +2,13 @@
 name = "gnostr-mcp-agent"
 version = "0.1.0"
 edition = "2024"
-description = "GitHub MCP Tui Agent - Explore GitHub repositories with natural language"
-authors = ["gnostr <admin@gnostr.org>", "Jack Wills <email@mrjackwills.com>"]
-repository = "https://github.com/mrjackwills/oxker"
-homepage = "https://github.com/mrjackwills/oxker"
+description = "GitHub MCP agent — natural-language and deterministic MCP tool calls over the official github-mcp-server container"
+authors = ["gnostr <admin@gnostr.org>"]
+repository = "https://github.com/RandyMcMillan/github_mcp_agent"
 license = "MIT"
 rust-version = "1.93.0"
 readme = "README.md"
-keywords = ["docker", "tui", "tokio", "terminal", "podman"]
+keywords = ["github", "mcp", "agent", "cli", "libp2p"]
 categories = ["command-line-utilities"]
 
 [[bin]]
