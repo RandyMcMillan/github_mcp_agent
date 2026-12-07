@@ -133,6 +133,13 @@ impl McpClient {
     }
 
     pub async fn call_tool(&mut self, name: &str, arguments: Value) -> Result<String> {
+        Ok(self.call_tool_detailed(name, arguments).await?.text)
+    }
+
+    /// Direct tool call — returns the text payload plus the server's isError
+    /// flag so non-LLM callers (the `call` subcommand) can map exit codes and
+    /// keep stdout free of progress noise.
+    pub async fn call_tool_detailed(&mut self, name: &str, arguments: Value) -> Result<ToolResult> {
         let result = self
             .send_request(
                 "tools/call",
@@ -140,9 +147,24 @@ impl McpClient {
             )
             .await?;
 
-        // Extract text content blocks from the response
-        if let Some(content) = result["content"].as_array() {
-            let text = content
+        let is_error = result
+            .get("isError")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+
+        // Newer MCP servers return `structuredContent` (JSON) alongside text
+        // content blocks — prefer it so nothing is lost on direct calls.
+        let has_structure = result
+            .get("structuredContent")
+            .is_some_and(|v| match v {
+                Value::Null => false,
+                Value::Object(o) => !o.is_empty(),
+                _ => true,
+            });
+        let text = if has_structure {
+            serde_json::to_string_pretty(&result["structuredContent"])?
+        } else if let Some(content) = result["content"].as_array() {
+            let extracted = content
                 .iter()
                 .filter_map(|item| {
                     if item["type"] == "text" {
@@ -153,11 +175,24 @@ impl McpClient {
                 })
                 .collect::<Vec<_>>()
                 .join("\n");
-            Ok(text)
+            if extracted.is_empty() && !content.is_empty() {
+                // Non-text content blocks only — keep the full envelope.
+                serde_json::to_string_pretty(&result)?
+            } else {
+                extracted
+            }
         } else {
-            Ok(serde_json::to_string_pretty(&result)?)
-        }
+            serde_json::to_string_pretty(&result)?
+        };
+        Ok(ToolResult { is_error, text })
     }
+}
+
+/// Outcome of a `tools/call` request: the payload text and whether the server
+/// flagged it as an error (tool-level failure vs transport-level failure).
+pub struct ToolResult {
+    pub is_error: bool,
+    pub text: String,
 }
 
 impl Drop for McpClient {

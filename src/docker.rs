@@ -64,7 +64,7 @@ pub async fn ensure_ready() -> Result<PathBuf> {
         )
     })?;
 
-    println!("🐳 Docker: {}", docker.display());
+    eprintln!("🐳 Docker: {}", docker.display());
     check_daemon(&docker).await?;
     ensure_image(&docker).await?;
     Ok(docker)
@@ -114,13 +114,17 @@ async fn ensure_image(docker: &Path) -> Result<()> {
         .unwrap_or(false);
 
     if present {
-        println!("✅ Image {IMAGE} already present");
+        eprintln!("✅ Image {IMAGE} already present");
         return Ok(());
     }
 
-    println!("📦 Pulling {IMAGE} …");
+    eprintln!("📦 Pulling {IMAGE} …");
+    // Keep pull progress off stdout — `call` mode pipes tool JSON from there.
+    // docker writes pull progress to stdout, so silence it and keep stderr
+    // for actual errors.
     let status = Command::new(docker)
         .args(["pull", IMAGE])
+        .stdout(Stdio::null())
         .status()
         .await
         .context("Failed to run docker pull")?;
@@ -132,7 +136,7 @@ async fn ensure_image(docker: &Path) -> Result<()> {
              docker pull {IMAGE}"
         );
     }
-    println!("✅ Image ready");
+    eprintln!("✅ Image ready");
     Ok(())
 }
 

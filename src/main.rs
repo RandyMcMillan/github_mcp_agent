@@ -7,7 +7,7 @@ use gnostr_mcp_agent::openai::{
     LlmClient, GITHUB_MODELS_BASE_URL, GITHUB_MODELS_DEFAULT_MODEL, OLLAMA_BASE_URL,
     OLLAMA_DEFAULT_MODEL, OPENAI_BASE_URL, OPENAI_DEFAULT_MODEL,
 };
-use gnostr_mcp_agent::{agent, mcp};
+use gnostr_mcp_agent::{agent, call, mcp};
 
 #[derive(Parser)]
 #[command(name = "github-mcp-agent")]
@@ -59,8 +59,31 @@ struct QueryArgs {
     tools: Option<Vec<String>>,
 }
 
+/// Args for the deterministic `call` subcommand — no LLM involved
+#[derive(Args)]
+struct CallArgs {
+    /// Repository (owner/repo) — auto-fills owner/repo tool arguments
+    #[arg(short, long, default_value = "gnostr-org/gnostr")]
+    repo: String,
+
+    /// MCP tool name to call (see `call --list-tools`)
+    #[arg(long)]
+    tool: Option<String>,
+
+    /// Tool arguments as a JSON object [default: {}]
+    #[arg(long)]
+    args: Option<String>,
+
+    /// Print available tool names, one per line, and exit (no --args needed)
+    #[arg(long, conflicts_with_all = ["tool", "args"])]
+    list_tools: bool,
+}
+
 #[derive(Subcommand)]
 enum Command {
+    /// Call one MCP tool directly — deterministic, no LLM required
+    #[command(name = "call")]
+    Call(CallArgs),
     /// GitHub Actions workflows and CI/CD operations
     Actions(QueryArgs),
     /// Code quality tools
@@ -145,7 +168,7 @@ impl Command {
             Self::Search(_) => ToolFilter::Search,
             Self::Stargazers(_) => ToolFilter::Stargazers,
             Self::Users(_) => ToolFilter::Users,
-            Self::Tools => unreachable!(),
+            Self::Call(_) | Self::Tools => unreachable!(),
             #[cfg(feature = "docker-tui")]
             Self::DockerTui { .. } => unreachable!(),
         }
@@ -174,7 +197,7 @@ impl Command {
             | Self::Search(a)
             | Self::Stargazers(a)
             | Self::Users(a) => a,
-            Self::Tools => unreachable!(),
+            Self::Call(_) | Self::Tools => unreachable!(),
             #[cfg(feature = "docker-tui")]
             Self::DockerTui { .. } => unreachable!(),
         }
@@ -190,7 +213,7 @@ impl Command {
             | Self::Repository(a) | Self::SecretProtection(a)
             | Self::SecurityAdvisories(a) | Self::Search(a)
             | Self::Stargazers(a) | Self::Users(a) => a.tools.as_ref(),
-            Self::Tools => None,
+            Self::Call(_) | Self::Tools => None,
             #[cfg(feature = "docker-tui")]
             Self::DockerTui { .. } => None,
         }
@@ -219,7 +242,7 @@ impl Command {
             | Self::Search(a)
             | Self::Stargazers(a)
             | Self::Users(a) => a.list_tools,
-            Self::Tools => false,
+            Self::Call(_) | Self::Tools => false,
             #[cfg(feature = "docker-tui")]
             Self::DockerTui { .. } => false,
         }
@@ -235,7 +258,11 @@ async fn main() -> Result<()> {
         .or_else(|| env::var("GITHUB_TOKEN").ok())
         .unwrap_or_default();
 
-    println!("🐙 GitHub MCP Agent");
+    // Deterministic `call` mode keeps stdout pure JSON — no banner, progress on stderr
+    let is_call = matches!(cli.command, Some(Command::Call(_)));
+    if !is_call {
+        println!("🐙 GitHub MCP Agent");
+    }
 
     // Global --list-tools or `tools` subcommand → show all tools
     let is_tools_cmd = matches!(cli.command, Some(Command::Tools));
@@ -336,6 +363,14 @@ async fn main() -> Result<()> {
     let Some(cmd) = cli.command else {
         bail!("A subcommand is required. Use --help for usage.");
     };
+
+    // Deterministic direct tool call — no LLM, no query, exit code = call result
+    if let Command::Call(c) = cmd {
+        let code =
+            call::run(&github_token, &c.repo, c.tool.as_deref(), c.args.as_deref(), c.list_tools)
+                .await?;
+        std::process::exit(code);
+    }
 
     // Subcommand --list-tools OR bare --tools (no values) → show filtered tools
     if cmd.list_tools_flag() || matches!(cmd.tools_flag(), Some(t) if t.is_empty()) {

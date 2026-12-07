@@ -1,4 +1,5 @@
 pub mod agent;
+pub mod call;
 pub mod docker;
 pub mod mcp;
 pub mod openai;
