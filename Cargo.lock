@@ -261,6 +261,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "cipfs-sys"
+version = "0.3.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c2c3ab9fc9d20c06a662cc41e7a2c0d66d1f1901dd0299cb032cd8abd54ab57a"
+
+[[package]]
 name = "clap"
 version = "4.6.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -799,12 +805,14 @@ dependencies = [
  "anyhow",
  "bollard",
  "cansi",
+ "cipfs-sys",
  "clap",
  "crossterm",
  "directories",
  "futures-util",
  "insta",
  "jiff",
+ "libc",
  "parking_lot",
  "ratatui",
  "reqwest",

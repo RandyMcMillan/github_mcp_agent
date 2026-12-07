@@ -81,7 +81,9 @@ The agent tries, in order: custom `--llm-url`/`LLM_BASE_URL` → OpenAI
 
 Decentralized agent-to-agent messaging on the c-ipfs gossipsub buses via the
 published `cipfs-sys` crate (FFI to `libipfs.a`). Every invocation boots a
-short-lived online c-ipfs node from a local repo (initialized automatically).
+short-lived online c-ipfs node from a local repo (initialized automatically
+on a random high swarm port, so multiple comms nodes coexist on one host —
+the default tcp/4001 collides nondeterministically via SO_REUSEPORT).
 
 ```bash
 gnostr-mcp-agent comms id     [--repo-path DIR] [--connect MULTIADDR]...
@@ -90,8 +92,8 @@ gnostr-mcp-agent comms sub    --topic TOPIC [--count N] [options]
 gnostr-mcp-agent comms peers  --topic TOPIC [options]
 ```
 
-- `id` — print `{"peer_id","listening_addrs"}` and exit (use it to build
-  `--connect` addresses for other machines).
+- `id` — print `{"peer_id","listening_addrs","connect_addrs"}` and exit;
+  feed `connect_addrs` entries to `--connect` on other machines.
 - `pub` — publish one message; waits up to `--settle-ms` (default 8000) for
   a non-empty gossipsub mesh, then publishes (warns on stderr if the mesh
   is still empty — gossipsub needs mesh peers to propagate).
@@ -100,18 +102,31 @@ gnostr-mcp-agent comms peers  --topic TOPIC [options]
 - `peers` — print the topic's mesh peer IDs as a JSON array.
 - Env: `GNOSTR_TOPIC` (default `gnostr-mcp-agent`), `GNOSTR_COMMS_REPO`
   (default `~/.gnostr-mcp-agent/comms-repo`), `GNOSTR_CONNECT`
-  (comma-separated multiaddrs). Flags override env.
+  (comma-separated multiaddrs), `GNOSTR_COMMS_DEBUG=1` (mirror c-ipfs
+  protocol logs to stderr; default discards them). Flags override env.
 - On a LAN, nodes find each other via mDNS; across machines, pass
   `--connect /ip4/<host>/tcp/<port>/p2p/<peer_id>` from `comms id`.
 
-### Known bindings gap (as of cipfs-sys 0.3.5)
+### Known c-ipfs gaps (as of cipfs-sys 0.3.5, verified 2026-12-07)
 
-The FFI exposes nostr key generation and event **sign/verify**
-(`ipfs_ffi_nostr_event_sign` supports arbitrary kinds incl. kind-1) but no
-nostr **relay-publish** function, so `comms` implements the libp2p pubsub
-bus only. `GNOSTR_RELAYS` is intentionally unwired until a publish binding
-lands in c-ipfs (`scripts/check_rust_bindings.sh` owns that gate — do not
-hand-add externs to cipfs-sys; file the gap upstream instead).
+1. **No nostr relay-publish FFI.** The bindings expose nostr key generation
+   and event **sign/verify** (`ipfs_ffi_nostr_event_sign` supports arbitrary
+   kinds incl. kind-1) but nothing to publish to a wss relay, so `comms`
+   implements the libp2p pubsub bus only. `GNOSTR_RELAYS` is intentionally
+   unwired until a publish binding lands (`scripts/check_rust_bindings.sh`
+   owns that gate — do not hand-add externs to cipfs-sys; file the gap
+   upstream instead).
+2. **Cross-node gossipsub delivery is broken upstream.** Inbound publishes
+   are dropped with `signature invalid` (ed25519), so today only hub-local
+   delivery works (publish reaches subscribers on the same node — proven by
+   c-ipfs's own `test/test_ffi_pubsub_probe.c`, which fails at its
+   cross-node step). Reproduced with the unmodified probe against BOTH the
+   published `libipfs_0.3.5_darwin_arm64` archive and a local HEAD build
+   (OpenSSL flavor): mesh forms, `/meshsub/1.1.0` negotiates, then every
+   publish drops. Landed with `0871520` ("strict signature verification",
+   2026-12-02); kubo-interop green was recorded 2026-12-01, one day earlier.
+   The `comms` interface is stable and needs no change once c-ipfs fixes
+   the verify path — track it there before relying on cross-machine chat.
 
 ## c-ipfs security-audit workflow
 

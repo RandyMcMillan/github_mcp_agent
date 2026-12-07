@@ -24,7 +24,10 @@ name = "gnostr_mcp_agent"
 path = "src/lib.rs"
 
 [lints.rust]
-unsafe_code = "forbid"
+# `deny` (not `forbid`) so src/cipfs.rs — the single concentrated unsafe
+# module wrapping the cipfs-sys FFI — can opt back in locally with
+# `#![allow(unsafe_code)]`. Everything else stays safe.
+unsafe_code = "deny"
 
 [lints.clippy]
 expect_used = "warn"
@@ -43,7 +46,9 @@ docker-tui = []
 anyhow = "1.0"
 bollard = "0.21"
 cansi = "2.2"
+cipfs-sys = "0.3.5"
 clap = { version = "4.6", features = ["color", "derive", "unicode"] }
+libc = "0.2"
 crossterm = "0.29"
 directories = "6.0"
 futures-util = "0.3"

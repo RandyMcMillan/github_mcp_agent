@@ -7,7 +7,7 @@ use gnostr_mcp_agent::openai::{
     LlmClient, GITHUB_MODELS_BASE_URL, GITHUB_MODELS_DEFAULT_MODEL, OLLAMA_BASE_URL,
     OLLAMA_DEFAULT_MODEL, OPENAI_BASE_URL, OPENAI_DEFAULT_MODEL,
 };
-use gnostr_mcp_agent::{agent, call, mcp};
+use gnostr_mcp_agent::{agent, call, comms, mcp};
 
 #[derive(Parser)]
 #[command(name = "github-mcp-agent")]
@@ -84,6 +84,9 @@ enum Command {
     /// Call one MCP tool directly — deterministic, no LLM required
     #[command(name = "call")]
     Call(CallArgs),
+    /// Agent-to-agent messaging over c-ipfs libp2p pubsub — no LLM, no GitHub token
+    #[command(name = "comms")]
+    Comms(comms::CommsArgs),
     /// GitHub Actions workflows and CI/CD operations
     Actions(QueryArgs),
     /// Code quality tools
@@ -168,7 +171,7 @@ impl Command {
             Self::Search(_) => ToolFilter::Search,
             Self::Stargazers(_) => ToolFilter::Stargazers,
             Self::Users(_) => ToolFilter::Users,
-            Self::Call(_) | Self::Tools => unreachable!(),
+            Self::Call(_) | Self::Comms(_) | Self::Tools => unreachable!(),
             #[cfg(feature = "docker-tui")]
             Self::DockerTui { .. } => unreachable!(),
         }
@@ -197,7 +200,7 @@ impl Command {
             | Self::Search(a)
             | Self::Stargazers(a)
             | Self::Users(a) => a,
-            Self::Call(_) | Self::Tools => unreachable!(),
+            Self::Call(_) | Self::Comms(_) | Self::Tools => unreachable!(),
             #[cfg(feature = "docker-tui")]
             Self::DockerTui { .. } => unreachable!(),
         }
@@ -213,7 +216,7 @@ impl Command {
             | Self::Repository(a) | Self::SecretProtection(a)
             | Self::SecurityAdvisories(a) | Self::Search(a)
             | Self::Stargazers(a) | Self::Users(a) => a.tools.as_ref(),
-            Self::Call(_) | Self::Tools => None,
+            Self::Call(_) | Self::Comms(_) | Self::Tools => None,
             #[cfg(feature = "docker-tui")]
             Self::DockerTui { .. } => None,
         }
@@ -242,7 +245,7 @@ impl Command {
             | Self::Search(a)
             | Self::Stargazers(a)
             | Self::Users(a) => a.list_tools,
-            Self::Call(_) | Self::Tools => false,
+            Self::Call(_) | Self::Comms(_) | Self::Tools => false,
             #[cfg(feature = "docker-tui")]
             Self::DockerTui { .. } => false,
         }
@@ -258,9 +261,10 @@ async fn main() -> Result<()> {
         .or_else(|| env::var("GITHUB_TOKEN").ok())
         .unwrap_or_default();
 
-    // Deterministic `call` mode keeps stdout pure JSON — no banner, progress on stderr
-    let is_call = matches!(cli.command, Some(Command::Call(_)));
-    if !is_call {
+    // Deterministic modes (call/comms) keep stdout JSON-clean — no banner,
+    // progress goes to stderr.
+    let is_quiet = matches!(cli.command, Some(Command::Call(_) | Command::Comms(_)));
+    if !is_quiet {
         println!("🐙 GitHub MCP Agent");
     }
 
@@ -364,12 +368,24 @@ async fn main() -> Result<()> {
         bail!("A subcommand is required. Use --help for usage.");
     };
 
-    // Deterministic direct tool call — no LLM, no query, exit code = call result
-    if let Command::Call(c) = cmd {
-        let code =
-            call::run(&github_token, &c.repo, c.tool.as_deref(), c.args.as_deref(), c.list_tools)
-                .await?;
-        std::process::exit(code);
+    // Deterministic / non-LLM subcommands with their own exit-code contracts
+    match cmd {
+        Command::Call(c) => {
+            let code = call::run(
+                &github_token,
+                &c.repo,
+                c.tool.as_deref(),
+                c.args.as_deref(),
+                c.list_tools,
+            )
+            .await?;
+            std::process::exit(code);
+        }
+        Command::Comms(c) => {
+            let code = tokio::task::spawn_blocking(move || comms::run(c)).await??;
+            std::process::exit(code);
+        }
+        _ => {}
     }
 
     // Subcommand --list-tools OR bare --tools (no values) → show filtered tools

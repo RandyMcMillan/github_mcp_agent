@@ -86,6 +86,31 @@ Exit codes: `0` success · `1` MCP server / tool errors · `2` usage errors
 (bad `--args` JSON, missing `--tool`, unknown tool name — the error lists the
 closest valid tool names).
 
+## Agent comms — `comms` (c-ipfs libp2p pubsub, no LLM)
+
+Agent-to-agent messaging over the c-ipfs gossipsub buses via the published
+`cipfs-sys` crate (the pinned `libipfs.a` release archive is downloaded and
+verified automatically at build time). No GitHub token, no LLM:
+
+```bash
+# who am I (peer id + connect addrs as JSON)
+gnostr-mcp-agent comms id
+
+# publish / subscribe on the dogfood topic (GNOSTR_TOPIC overrides)
+gnostr-mcp-agent comms pub --message '{"milestone":"audit phase 1","status":"complete"}'
+gnostr-mcp-agent comms sub --count 1        # JSON lines: {"from": "...", "data": "..."}
+
+# mesh inspection / cross-machine peering
+gnostr-mcp-agent comms peers
+gnostr-mcp-agent comms pub --message "hi" --connect /ip4/<host>/tcp/<port>/p2p/<peer_id>
+```
+
+Full reference, env vars (`GNOSTR_TOPIC`, `GNOSTR_COMMS_REPO`,
+`GNOSTR_CONNECT`, `GNOSTR_COMMS_DEBUG`) and current upstream limitations
+(no nostr relay-publish FFI; cross-node gossipsub delivery blocked by a
+c-ipfs signature-verification bug — hub-local delivery works) in
+[AGENTS.md](AGENTS.md).
+
 Write-capable tools work too, which makes `call` a clean integration point
 for automation such as security-audit pipelines filing findings:
 
