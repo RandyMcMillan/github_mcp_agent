@@ -6,8 +6,6 @@ It also works **without an LLM**: the `call` subcommand invokes any MCP tool
 directly, deterministically — ideal for scripts, CI, and agent workflows
 (see [Deterministic mode](#deterministic-mode--call-no-llm)).
 
-> **Also includes** the original Python/Streamlit version (`github_agent.py`).
-
 ---
 
 ## How It Works
@@ -291,15 +289,6 @@ src/
 ```
 
 ---
-
-## Python / Streamlit version
-
-The original Streamlit app is still available:
-
-```bash
-pip install -r requirements.txt
-streamlit run github_agent.py
-```
 
 ### docker-tui derived from:
 
